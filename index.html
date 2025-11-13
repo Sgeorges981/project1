@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sky Catch</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+        #game-container {
+            width: 100%;
+            max-width: 600px;
+            background-color: #161b22;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+            border-radius: 12px;
+            border: 2px solid #2f363d;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            background-color: #010409;
+            width: 100%;
+            /* Maintain aspect ratio - 600x400 */
+        }
+        .score-board {
+            padding: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            color: #c9d1d9;
+            font-size: 0.9rem;
+            border-top: 1px solid #2f363d;
+        }
+        .score-item span {
+            font-weight: 700;
+            color: #58a6ff;
+            font-size: 1.2rem;
+            transition: color 0.2s;
+        }
+        .target-goal {
+            color: #f7a900;
+        }
+        .strikes {
+            color: #ff7b72;
+        }
+
+        /* Message Box Styling */
+        #message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 2rem;
+            background: rgba(22, 27, 34, 0.95);
+            color: #c9d1d9;
+            border-radius: 10px;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.8);
+            text-align: center;
+            z-index: 100;
+            border: 2px solid #58a6ff;
+            display: none; /* Start hidden */
+            max-width: 90%;
+        }
+        .message-title {
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #58a6ff;
+            margin-bottom: 0.5rem;
+        }
+        .message-body {
+            margin-bottom: 1.5rem;
+        }
+        .message-button {
+            background-color: #238636;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .message-button:hover {
+            background-color: #2ea043;
+        }
+
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="p-4 text-center text-white bg-indigo-900 rounded-t-lg">
+        <h1 class="text-2xl font-bold">SKY CATCH</h1>
+        <p class="text-sm opacity-75">Catch the <span class="text-green-400 font-bold">Green Points</span>, avoid the <span class="text-red-400 font-bold">Red Bombs</span>.</p>
+    </div>
+    
+    <canvas id="gameCanvas" width="600" height="400"></canvas>
+    
+    <div class="score-board">
+        <div class="score-item">SCORE: <span id="scoreValue">0</span></div>
+        <div class="score-item">
+            TARGET GOAL: <span id="targetGoalValue" class="target-goal">100</span>
+        </div>
+        <div class="score-item">
+            STRIKES: <span id="strikesValue" class="strikes">0 / 3</span>
+        </div>
+    </div>
+</div>
+
+<div id="message-box">
+    <div id="message-title" class="message-title">Game Over!</div>
+    <div id="message-body" class="message-body">Your final score was 0.</div>
+    <button id="restart-button" class="message-button">Play Again</button>
+</div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreValueEl = document.getElementById('scoreValue');
+        const strikesValueEl = document.getElementById('strikesValue');
+        const targetGoalValueEl = document.getElementById('targetGoalValue');
+        const messageBox = document.getElementById('message-box');
+        const messageTitleEl = document.getElementById('message-title');
+        const messageBodyEl = document.getElementById('message-body');
+        const restartButton = document.getElementById('restart-button');
+
+        // --- GAME VARIABLES ---
+        let score = 0;
+        let strikes = 0;
+        let targetGoal = 100;
+        let isGameOver = false;
+
+        const GAME_WIDTH = canvas.width;
+        const GAME_HEIGHT = canvas.height;
+
+        const player = {
+            width: 80,
+            height: 10,
+            x: GAME_WIDTH / 2 - 40,
+            y: GAME_HEIGHT - 20,
+            color: '#58a6ff',
+            speed: 10,
+            dx: 0
+        };
+
+        let points = [];
+        let pointIdCounter = 0;
+        let lastPointTime = 0;
+        const POINT_INTERVAL_MIN = 500; // ms
+        const POINT_INTERVAL_MAX = 1200; // ms
+        let nextPointInterval = 1000;
+
+        // Target Goal update timing
+        let lastGoalUpdateTime = 0;
+        const GOAL_UPDATE_INTERVAL = 5000; // 5 seconds
+
+        // --- UTILITY FUNCTIONS ---
+
+        function drawPlayer() {
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+        }
+
+        function drawPoints() {
+            points.forEach(point => {
+                ctx.fillStyle = point.color;
+                ctx.beginPath();
+                ctx.arc(point.x, point.y, point.radius, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        function updatePlayer() {
+            player.x += player.dx;
+
+            // Boundary checks
+            if (player.x < 0) {
+                player.x = 0;
+            }
+            if (player.x + player.width > GAME_WIDTH) {
+                player.x = GAME_WIDTH - player.width;
+            }
+        }
+
+        function generatePoint() {
+            pointIdCounter++;
+            const type = Math.random() < 0.7 ? 'GOOD' : 'BAD'; // 70% Good, 30% Bad
+            const radius = 8;
+            const x = Math.random() * (GAME_WIDTH - radius * 2) + radius;
+            const y = -radius; // Start above the canvas
+            const speed = Math.random() * 0.8 + 0.8; // 0.8 to 1.6
+            const color = type === 'GOOD' ? '#2ea043' : '#ff7b72'; // Green for Good, Red for Bad
+
+            points.push({
+                id: pointIdCounter,
+                type: type,
+                x: x,
+                y: y,
+                radius: radius,
+                speed: speed,
+                color: color
+            });
+
+            lastPointTime = performance.now();
+            nextPointInterval = Math.random() * (POINT_INTERVAL_MAX - POINT_INTERVAL_MIN) + POINT_INTERVAL_MIN;
+        }
+
+        function updatePoints() {
+            points.forEach(point => {
+                point.y += point.speed;
+            });
+
+            // Filter out points that fall off the bottom
+            points = points.filter(point => point.y - point.radius < GAME_HEIGHT);
+        }
+
+        function checkCollisions() {
+            const caughtPoints = points.filter(point => {
+                // Check if the point's center is within the player collector
+                return (
+                    point.y + point.radius >= player.y &&
+                    point.y - point.radius <= player.y + player.height &&
+                    point.x >= player.x &&
+                    point.x <= player.x + player.width
+                );
+            });
+
+            caughtPoints.forEach(point => {
+                applyScore(point.type);
+            });
+
+            // Remove caught points
+            const caughtIds = caughtPoints.map(p => p.id);
+            points = points.filter(point => !caughtIds.includes(point.id));
+        }
+
+        function updateTargetGoal(timestamp) {
+            if (timestamp - lastGoalUpdateTime > GOAL_UPDATE_INTERVAL) {
+                // Target Goal should be a value the player *might* reach, 
+                // so we base it on the current score, minimum 50
+                let newGoal = Math.max(50, Math.round(score / 5) * 10); 
+                // Ensure it's not too low or too high
+                targetGoal = newGoal; 
+                targetGoalValueEl.textContent = targetGoal;
+                lastGoalUpdateTime = timestamp;
+            }
+        }
+
+        function applyScore(type) {
+            if (type === 'GOOD') {
+                // Rule 1: Catch Correct Points
+                score += 5;
+                strikes = 0; // Reset strike count
+                // Flash score green
+                scoreValueEl.style.color = '#38ff72';
+                setTimeout(() => scoreValueEl.style.color = '#58a6ff', 100);
+            } else if (type === 'BAD') {
+                // Rule 2: Catch Wrong Points (Minor Penalty)
+                score -= 2;
+                strikes++;
+                // Flash score red
+                scoreValueEl.style.color = '#ff3838';
+                setTimeout(() => scoreValueEl.style.color = '#58a6ff', 100);
+
+                // Rule 3 Check: Major Penalty
+                if (strikes >= 3) {
+                    handleMajorPenalty();
+                }
+            }
+            
+            // Update UI after score change
+            updateScoreDisplay();
+        }
+
+        function handleMajorPenalty() {
+            // Rule 3: Lose the total wrong amount of points (Target Goal)
+            const lossAmount = targetGoal;
+            score -= lossAmount;
+            strikes = 0; // Reset strike count
+            
+            // Visual feedback for major loss
+            showMessage('MAJOR PENALTY!', `You accumulated 3 strikes and lost the Target Goal of -${lossAmount} points!`, 'Continue', hideMessage);
+
+            // Flash the whole score board red
+            document.getElementById('game-container').style.boxShadow = '0 0 40px rgba(255, 0, 0, 0.5)';
+            setTimeout(() => document.getElementById('game-container').style.boxShadow = '0 4px 20px rgba(0, 0, 0, 0.5)', 500);
+        }
+
+        function updateScoreDisplay() {
+            scoreValueEl.textContent = score;
+            strikesValueEl.textContent = `${strikes} / 3`;
+
+            // Game Over Condition
+            if (score < 0) {
+                gameOver();
+            }
+        }
+
+        function gameOver() {
+            isGameOver = true;
+            showMessage('GAME OVER!', `Your final score was ${score}. Better luck next time!`, 'Restart Game', resetGame);
+        }
+
+        function resetGame() {
+            score = 0;
+            strikes = 0;
+            targetGoal = 100;
+            points = [];
+            isGameOver = false;
+            lastPointTime = performance.now();
+            lastGoalUpdateTime = performance.now();
+            updateScoreDisplay();
+            targetGoalValueEl.textContent = targetGoal;
+            hideMessage();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- MESSAGE BOX FUNCTIONS ---
+
+        function showMessage(title, body, buttonText, buttonAction) {
+            messageTitleEl.textContent = title;
+            messageBodyEl.textContent = body;
+            restartButton.textContent = buttonText;
+            
+            // Clear previous listeners and add the new one
+            const newButton = restartButton.cloneNode(true);
+            restartButton.parentNode.replaceChild(newButton, restartButton);
+            newButton.addEventListener('click', buttonAction);
+
+            messageBox.style.display = 'block';
+        }
+
+        function hideMessage() {
+            messageBox.style.display = 'none';
+        }
+
+        // --- INPUT HANDLING (Mouse/Touch) ---
+
+        function handlePointerMove(event) {
+            if (isGameOver) return;
+            // Get pointer X relative to the canvas
+            const rect = canvas.getBoundingClientRect();
+            let clientX;
+            if (event.touches) {
+                clientX = event.touches[0].clientX;
+            } else {
+                clientX = event.clientX;
+            }
+            
+            const mouseX = clientX - rect.left;
+            
+            // Center the player under the mouse/touch position
+            player.x = mouseX - player.width / 2;
+        }
+
+        canvas.addEventListener('mousemove', handlePointerMove);
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault(); // Prevent scrolling
+            handlePointerMove(e);
+        });
+
+        // --- GAME LOOP ---
+
+        function gameLoop(timestamp) {
+            if (isGameOver) return;
+
+            // Timing for point generation
+            if (timestamp - lastPointTime > nextPointInterval) {
+                generatePoint();
+            }
+            
+            updateTargetGoal(timestamp);
+
+            // Update
+            updatePlayer();
+            updatePoints();
+            checkCollisions();
+
+            // Draw
+            ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+            drawPlayer();
+            drawPoints();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start the game
+        lastPointTime = performance.now();
+        lastGoalUpdateTime = performance.now();
+        updateScoreDisplay();
+        requestAnimationFrame(gameLoop);
+    });
+</script>
+</body>
+</html>
